@@ -1,6 +1,6 @@
 {
   "name": "@uptown/cod4-react",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Native CoD4x dedicated-server UI framework with React authoring",
   "license": "AGPL-3.0-or-later",
   "repository": {"type": "git", "url": "git+https://github.com/uptownmodding/cod4x-react-ui.git"},
@@ -10,7 +10,7 @@
     ".": {"types": "./src/index.d.ts", "import": "./src/index.js"}
   },
   "bin": {"cod4-react": "./src/cli.js"},
-  "files": ["src", "native", "patches", "install-react-ui.py", "README.md", "LICENSE"],
+  "files": ["src", "native", "patches", "install-react-ui.py", "build-asset.py", "shader-compiler.py", "README.md", "LICENSE"],
   "scripts": {"test": "node --test --test-reporter=spec"},
   "peerDependencies": {"react": ">=19.2.0 <19.3.0"},
   "dependencies": {"esbuild": "0.28.2", "react-reconciler": "0.33.0"},

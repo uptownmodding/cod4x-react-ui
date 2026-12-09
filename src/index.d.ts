@@ -86,5 +86,6 @@ export function createFileTransport(options: TransportOptions): Promise<FileTran
 export function watchHud<T = Record<string, unknown>>(options: TransportOptions & Limits & {
   entry: string;
   store?: Store<T>;
+  slots?: Readonly<Record<string, number>>;
   onReload?: (framePath: string) => void;
 }): Promise<{readonly path: string; readonly store?: Store<T>; close(): Promise<void>}>;

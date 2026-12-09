@@ -15,7 +15,8 @@ LIBRARY = Path(__file__).resolve().parents[1]
 GAME_DRIVER = br"""
 reactHudProbe()
 {
-    if ( !uptownReactScene( "probe", 2, 1, "" ) )
+    automatic = getDvar( "react_ui_scene" ) == "probe";
+    if ( !automatic && !uptownReactScene( "probe", 2, 1, "" ) )
     {
         uptown_record_round( 0, "react-hud-create-failed" );
         return;
@@ -23,7 +24,7 @@ reactHudProbe()
     wait 2;
     player = addTestClient();
     wait 1;
-    if ( !player uptownReactAttach( "probe" ) )
+    if ( !automatic && !player uptownReactAttach( "probe" ) )
     {
         uptown_record_round( 0, "react-hud-attach-failed" );
         return;
@@ -62,6 +63,7 @@ reactHudProbe()
         return;
     }
     player uptownReactDetach();
+    wait .3;
     if ( player uptownReactElementId( 0 ) != -1 || player uptownReactRevision() != "" )
     {
         uptown_record_round( 0, "react-hud-detach-failed" );
@@ -91,8 +93,9 @@ root.close();
 class Probe:
     duration = 20
 
-    def __init__(self, mod):
+    def __init__(self, mod, automatic):
         self.mod = mod
+        self.startup = ("+set", "react_ui_scene", "probe") if automatic else ()
 
     def prepare(self, output, settings):
         self.home = output.parent / "home" / output.relative_to(self.mod.parents[1])
@@ -115,8 +118,10 @@ class Probe:
         if phase.startswith("react-hud-") and phase not in {"react-hud-first", "react-hud-ok"}:
             raise AssertionError(phase)
         if phase == "react-hud-first":
+            accepted = (self.home / "uptown-react-hud/probe.accepted").read_text(encoding="ascii").strip()
             message = (self.home / "uptown-react-hud/probe.events").read_text(encoding="ascii")
-            assert re.fullmatch(r"[0-9a-f]{16}\|0\|[0-9]{1,2}\nE\|round\|-1\|=4\n", message)
+            assert re.fullmatch(r"[0-9a-f]{16}", accepted)
+            assert re.fullmatch(accepted + r"\|0\|[0-9]{1,2}\nE\|round\|-1\|=4\n", message)
             self.publish("Second")
         return phase == "react-hud-ok"
 
@@ -125,6 +130,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--deathrun", required=True, type=Path, help="Uptown Deathrun development checkout")
     parser.add_argument("--binary", required=True, type=Path, help="Native CoD4x server with the overlay installed")
+    parser.add_argument("--automatic", action="store_true", help="Attach the scene using only the native launch setting")
     args = parser.parse_args()
     mod = args.deathrun.resolve()
     sys.path.insert(0, str(mod / "server/tests"))
@@ -132,5 +138,5 @@ if __name__ == "__main__":
 
     with tempfile.TemporaryDirectory(prefix="rh-", dir=mod / "build") as directory:
         options = SimpleNamespace(binary=args.binary.resolve(), fastfile=mod / "mod.ff")
-        exercise(Path(directory), options, "mp_dr_quick", Probe(mod))
+        exercise(Path(directory), options, "mp_dr_quick", Probe(mod, args.automatic))
     print("PASS native React UI reloaded the live scene, reused HUD slots and routed events")

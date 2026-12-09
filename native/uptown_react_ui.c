@@ -22,7 +22,7 @@ struct rh_shader {
 };
 
 struct rh_scene {
-    char name[RH_NAME], file[MAX_OSPATH], events[MAX_OSPATH];
+    char name[RH_NAME], file[MAX_OSPATH], events[MAX_OSPATH], accepted[MAX_OSPATH];
     int hud_slots, menu_slots, shaders;
     struct rh_shader shader[RH_SHADERS];
     struct rh_frame frame;
@@ -38,8 +38,13 @@ struct rh_view {
 
 static struct rh_scene scenes[RH_SCENES];
 static struct rh_view views[MAX_CLIENTS];
+static qboolean manual_view[MAX_CLIENTS];
+static struct rh_scene *automatic_scene;
+static qboolean automatic_checked;
 static int scene_count;
 static unsigned int next_poll;
+
+static struct rh_scene *create_scene(const char *name, int hud_slots, int menu_slots, const char *shaders);
 
 static struct rh_scene *find_scene(const char *name)
 {
@@ -94,6 +99,11 @@ static void poll_scene(struct rh_scene *scene)
         if (!item->material) return;
     }
     scene->frame = next;
+    file = fopen(scene->accepted, "wb");
+    if (file) {
+        fprintf(file, "%s\n", scene->frame.token);
+        fclose(file);
+    }
 }
 
 static void release_text(game_hudelem_t *hud)
@@ -252,20 +262,39 @@ void Uptown_ReactUI_Reset(void)
     // The engine owns destruction during map shutdown.
     memset(scenes, 0, sizeof(scenes));
     memset(views, 0, sizeof(views));
+    memset(manual_view, 0, sizeof(manual_view));
+    automatic_scene = NULL;
+    automatic_checked = qfalse;
     scene_count = 0;
     next_poll = 0;
 }
 
 void Uptown_ReactUI_Disconnect(int player)
 {
-    if ((unsigned int)player < MAX_CLIENTS) clear_view(player, 0);
+    if ((unsigned int)player < MAX_CLIENTS) {
+        clear_view(player, 0);
+        manual_view[player] = qfalse;
+    }
 }
 
 void Uptown_ReactUI_Frame(void)
 {
     int i;
     unsigned int now;
-    if (!scene_count || sv.state != SS_GAME || !svs.clients) return;
+    if (sv.state != SS_GAME || !svs.clients) return;
+    if (!automatic_checked) {
+        char name[RH_NAME + 1], shaders[RH_SHADERS * 64 + 1];
+        Cvar_DisplayableValueMT(Cvar_FindVar("react_ui_scene"), name, sizeof(name));
+        automatic_checked = qtrue;
+        if (rh_name(name)) {
+            automatic_scene = find_scene(name);
+            if (!automatic_scene) {
+                Cvar_DisplayableValueMT(Cvar_FindVar("react_ui_shaders"), shaders, sizeof(shaders));
+                automatic_scene = create_scene(name, RH_HUD, RH_MENU, shaders);
+            }
+        }
+    }
+    if (!scene_count) return;
     now = Sys_Milliseconds();
     if (next_poll && (int)(now - next_poll) < 0) return;
     next_poll = now + 200;
@@ -275,8 +304,11 @@ void Uptown_ReactUI_Frame(void)
         if (svs.clients[i].state == CS_ACTIVE && svs.clients[i].netchan.remoteAddress.type != NA_BOT &&
             svs.clients[i].reliableSequence - svs.clients[i].reliableAcknowledge >= MAX_RELIABLE_COMMANDS / 2)
             return;
-    for (i = 0; i < sv_maxclients->integer; ++i)
-        if (svs.clients[i].state == CS_ACTIVE) apply_view(i);
+    for (i = 0; i < sv_maxclients->integer; ++i) {
+        if (svs.clients[i].state != CS_ACTIVE) continue;
+        if (!views[i].scene && !manual_view[i]) views[i].scene = automatic_scene;
+        apply_view(i);
+    }
 }
 
 static int player_number(scr_entref_t ref)
@@ -285,53 +317,41 @@ static int player_number(scr_entref_t ref)
     return player && player->client && ref.entnum < MAX_CLIENTS ? ref.entnum : -1;
 }
 
-static void define_scene(void)
+static struct rh_scene *create_scene(const char *name, int hud_slots, int menu_slots, const char *shaders)
 {
-    const char *name, *shaders;
-    int hud_slots, menu_slots;
     struct rh_scene *scene;
-    if (Scr_GetNumParam() != 4) {
-        Scr_Error("uptownReactScene(name, hudSlots, menuSlots, shaders)");
-        return;
-    }
-    name = Scr_GetString(0);
-    hud_slots = Scr_GetInt(1);
-    menu_slots = Scr_GetInt(2);
-    shaders = Scr_GetString(3);
     if (scene_count == RH_SCENES || find_scene(name) || !rh_name(name) ||
-        hud_slots < 0 || hud_slots > RH_HUD || menu_slots < 0 || menu_slots > RH_MENU) {
-        Scr_AddBool(qfalse);
-        return;
-    }
+        hud_slots < 0 || hud_slots > RH_HUD || menu_slots < 0 || menu_slots > RH_MENU) return NULL;
     scene = &scenes[scene_count];
     memset(scene, 0, sizeof(*scene));
     strcpy(scene->name, name);
     scene->hud_slots = hud_slots;
     scene->menu_slots = menu_slots;
-    path_for(scene->file, name, "frame");
-    path_for(scene->events, name, "events");
-    if (!scene->file[0] || !scene->events[0] || !add_shader(scene, "white")) {
-        Scr_AddBool(qfalse);
-        return;
-    }
+    path_for(scene->file, scene->name, "frame");
+    path_for(scene->events, scene->name, "events");
+    path_for(scene->accepted, scene->name, "accepted");
+    if (!scene->file[0] || !scene->events[0] || !scene->accepted[0] || !add_shader(scene, "white")) return NULL;
     while (*shaders) {
         char shader[64];
         size_t length = strcspn(shaders, ",");
-        if (!length || length >= sizeof(shader)) {
-            Scr_AddBool(qfalse);
-            return;
-        }
+        if (!length || length >= sizeof(shader)) return NULL;
         memcpy(shader, shaders, length);
         shader[length] = '\0';
-        if (!add_shader(scene, shader)) {
-            Scr_AddBool(qfalse);
-            return;
-        }
+        if (!add_shader(scene, shader)) return NULL;
         shaders += length;
         if (*shaders == ',') ++shaders;
     }
     ++scene_count;
-    Scr_AddBool(qtrue);
+    return scene;
+}
+
+static void define_scene(void)
+{
+    if (Scr_GetNumParam() != 4) {
+        Scr_Error("uptownReactScene(name, hudSlots, menuSlots, shaders)");
+        return;
+    }
+    Scr_AddBool(create_scene(Scr_GetString(0), Scr_GetInt(1), Scr_GetInt(2), Scr_GetString(3)) != NULL);
 }
 
 static void attach(scr_entref_t ref)
@@ -346,13 +366,17 @@ static void attach(scr_entref_t ref)
         clear_view(player, 1);
         views[player].scene = scene;
     }
+    manual_view[player] = qtrue;
     Scr_AddBool(qtrue);
 }
 
 static void detach(scr_entref_t ref)
 {
     const int player = player_number(ref);
-    if (player >= 0) clear_view(player, 1);
+    if (player >= 0) {
+        clear_view(player, 1);
+        manual_view[player] = qtrue;
+    }
 }
 
 static void revision(scr_entref_t ref)

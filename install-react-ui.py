@@ -1,14 +1,19 @@
 """Install the native React UI overlay into a CoD4x server source checkout."""
 
 from argparse import ArgumentParser
-from os import environ
+from hashlib import sha256
+from os import environ, replace
 from pathlib import Path
 from subprocess import run
+from tempfile import NamedTemporaryFile
 
 
 OVERLAY = Path(__file__).resolve().parent
 PATCH = OVERLAY / "patches/native-react-ui.patch"
 SOURCES = ("uptown_react_ui.c", "uptown_react_ui.h", "uptown_react_ui_protocol.h")
+PREVIOUS = {
+    "uptown_react_ui.c": "808e0742e0a0c28e33d5c73971d692f3e54440c1ed35489bdaad6ca74fd8d04d",
+}
 
 
 def patch_for(source):
@@ -49,9 +54,15 @@ def install(source):
         destination = source / "src" / name
         content = (OVERLAY / "native" / name).read_bytes()
         if not destination.exists():
-            pending[destination] = content
-        elif destination.read_bytes() != content:
-            raise ValueError(f"Existing file differs from the overlay: {destination}")
+            pending[destination] = (None, content)
+            continue
+        installed = destination.read_bytes()
+        normalized = installed.replace(b"\r\n", b"\n")
+        if normalized == content.replace(b"\r\n", b"\n"):
+            continue
+        if sha256(normalized).hexdigest() != PREVIOUS.get(name):
+            raise ValueError(f"Existing file has local changes: {destination}")
+        pending[destination] = (installed, content)
 
     patch = patch_for(source)
     if apply_patch(source, patch, "--reverse", "--check").returncode:
@@ -62,9 +73,20 @@ def install(source):
         if applied.returncode:
             raise ValueError(applied.stderr.decode(errors="replace").strip() or "Could not apply the engine patch.")
 
-    for destination, content in pending.items():
-        with destination.open("xb") as file:
+    for destination, (installed, content) in pending.items():
+        if installed is None:
+            with destination.open("xb") as file:
+                file.write(content)
+            continue
+        if destination.read_bytes() != installed:
+            raise ValueError(f"File changed during install: {destination}")
+        with NamedTemporaryFile(dir=destination.parent, delete=False) as file:
+            stage = Path(file.name)
             file.write(content)
+        try:
+            replace(stage, destination)
+        finally:
+            stage.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

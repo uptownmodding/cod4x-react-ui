@@ -49,7 +49,7 @@ export async function watchHud(options) {
         latest = frame;
         if (active === candidate && !closing && !switching) transport.publish(frame).catch(onError);
       }, {...cap, onError: error => { if (active === candidate) onError(error); }});
-      const frame = candidate.render(createElement(app.default, {store}));
+      const frame = candidate.render(createElement(app.default, {store, menu: options.slots ?? {}}));
       if (!frame) throw new Error('The scene did not commit on its first render');
       switching = true;
       await transport.publish(frame);

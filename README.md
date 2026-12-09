@@ -2,36 +2,59 @@
 
 Write reusable React HUDs and menu logic for CoD4x dedicated servers. The native C renderer allocates HUD elements, applies animation and updates menu dvars. Players use the stock client. React runs in a Node process on the server host.
 
-## Install the native server overlay
+## Get a HUD on screen
 
-The overlay targets the [CoD4x source revision used for testing](https://github.com/callofduty4x/CoD4x_Server/tree/ddd65fce1a1093017bad2dbb6840d75d11c0d56f). The Git checkout and npm tarball both include the native source and patch.
-
-```sh
-git clone https://github.com/uptownmodding/cod4x-react-ui.git
-python cod4x-react-ui/install-react-ui.py /path/to/cod4x-server
-```
-
-Build the patched dedicated server with its usual toolchain. The overlay registers its script API, runs before server snapshots, and clears its state through the engine's map and disconnect hooks.
-
-## Use it in a mod
-
-Install the React runtime in your server-side UI project using Node 22.12 or newer.
+From a new UI folder, with Node 22.12 or newer, Python 3, and Git installed:
 
 ```sh
-npm install react@~19.2 github:uptownmodding/cod4x-react-ui#v0.1.0
+npm install react@~19.2 github:uptownmodding/cod4x-react-ui#v0.2.0
+npx cod4-react install-server /path/to/cod4x-server
+npx cod4-react init --game-path /path/to/active/server/mod
+npx cod4-react watch
 ```
 
-During map initialization, define each scene and attach it to players through the server’s script API.
+Build the patched dedicated server with its usual toolchain, then add `+set react_ui_scene welcome` before the map on the server command line. Clients get the starter HUD automatically. Edit `Scene.jsx` to see changes in the next frame. `npx cod4-react doctor` checks the configured paths and whether the server accepted the latest published frame.
+
+For `--game-path`, use the active mod under the dedicated server's `fs_homepath` and `fs_game`. The installer targets the [tested CoD4x source revision](https://github.com/callofduty4x/CoD4x_Server/commit/ddd65fce1a1093017bad2dbb6840d75d11c0d56f) and can be rerun safely against the same version.
+
+## Make a clickable menu
+
+Edit the `menu` block in `cod4-react.json`. Give each row a unique ID and choose `text`, `button`, or `image`. The watcher passes a `menu` lookup to the React component, so names like `menu.status` and `menu.increment` wire up the right `MenuValue` automatically.
+
+```sh
+npx cod4-react build-menu
+```
+
+Add the generated `ui_mp` and `hype` folders to your mod sources, and include the generated CSV rows in your fastfile manifest. The command prints the two GSC calls. For the default scene:
 
 ```c
-// From map initialization. Extra shader names must be shipped in the fastfile.
-uptownReactScene( "staff", 4, 8, "" );
-
-// From the mod's player lifecycle. Detach when they no longer need the scene.
-player uptownReactAttach( "staff" );
+hype\ui\react_ui_welcome::init(); // Once during map initialization.
+self hype\ui\react_ui_welcome::open(); // In the event that opens the menu.
 ```
 
-Create each named scene once per map. The fourth argument is an optional comma-separated list of shader names. A player can attach to one scene at a time and use `self uptownReactDetach()` to release its HUD slots. The mod controls which players can attach.
+Build the mod fastfile once for a layout change. Text and button handlers hot-reload through React. The generated GSC module precaches the native menu and forwards clicks from that menu to the native renderer.
+
+## Add images and flipbooks
+
+Set `src` on a menu image to embed a GIF as-is in your project.
+
+```json
+{"id":"banner","type":"image","src":"./pulse.gif"}
+```
+
+Run `npx cod4-react build-menu --sdk /path/to/CoD4`. Paths are relative to `cod4-react.json`. PNG and other still images work the same way. GIFs loop at their original total duration. Variable frame delays are sampled into the atlas. Set `"fps": 15` on the item to use a fixed playback rate instead. Leave the dimensions out to fit the image to the row.
+
+To prepare an asset independently:
+
+```sh
+python -m pip install Pillow
+npx cod4-react asset ./logo.png --name my_logo
+npx cod4-react asset ./pulse.gif --name my_pulse --fps 15 --sdk /path/to/CoD4
+```
+
+The asset command takes a still, animated image, or folder of same-sized frames. It writes a texture and Asset Manager definition. Flipbooks pack the frames into one padded atlas and generate shader sources for SM2 and SM3. On Windows, `--sdk` compiles the shaders, builds the SDK shader table, and converts the material and IWI into the generated `raw` folder. It uses an isolated copy of the SDK converter. Use one output folder per mod so the generated shaders share a table.
+
+Install Pillow for both asset workflows. Stage the generated `raw` files with your mod assets, include the generated CSV rows when linking, and ship the generated images with the mod. With source-only output, compile the shaders and convert the GDT through your mod toolchain first. To use an existing material in a menu, replace `src` with `"shader": "my_pulse"`. To use one in the HUD, add `"shaders": ["my_pulse"]` to `cod4-react.json`, use the launch flags printed by `doctor`, and render `<Image slot={1} shader="my_pulse" width={144} height={72}/>`. New textures and shader code require an asset build. [CoD4 Mod Tools reference](https://wiki.zeroy.com/index.php/Call_of_Duty_4%3A_ModTools_Content)
 
 ## Author and hot-reload
 
@@ -72,7 +95,18 @@ npx cod4-react watch ./StaffHud.jsx --scene staff --game-path "D:/Games/CoD4/Mod
 
 Set `--game-path` to the server’s active mod directory under `fs_homepath`. If the server uses the same home and base path, use the mod directory under `fs_basepath`. The watcher writes to `uptown-react-hud` beneath it. Use a single publisher per scene. On shutdown it clears its scene. During development, restarting the game keeps the scene file available for the next map.
 
-## Menu binding
+## Manual integration
+
+To control attachments by role or game state, define a scene in GSC and attach players when appropriate. The fourth argument lists extra HUD shaders already shipped in the fastfile.
+
+```c
+uptownReactScene( "staff", 4, 8, "" );
+player uptownReactAttach( "staff" );
+```
+
+An explicit attach or detach overrides automatic attachment for that player for the rest of the map. A player can attach to one scene at a time.
+
+### Bind an existing menu
 
 In a native menu, display `dvarString("rh_staff_0")` for slot 0 of scene `staff`. A control can send `scriptMenuResponse "rh_0"`. In the GSC response handler, forward the response with `self uptownReactAction( response )` after checking the actual menu and player state. React receives the player slot and scene name. Revalidate the current player and permission before performing gameplay actions.
 
