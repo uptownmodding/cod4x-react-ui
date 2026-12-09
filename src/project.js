@@ -61,7 +61,7 @@ export async function initProject(directory, {gamePath, scene = 'welcome'}) {
   const game = await requireGamePath(gamePath);
   const storedPath = relative(directory, game);
   const config = {
-    entry: './Scene.jsx', scene,
+    scene,
     gamePath: (storedPath || '.').replaceAll('\\', '/'),
     menu: starterMenu,
   };
@@ -119,6 +119,23 @@ export function embeddedImages(project) {
   });
 }
 
+async function resolveEntry(directory, entry) {
+  if (entry != null) {
+    if (typeof entry !== 'string' || !entry.trim()) throw new Error('entry must be a scene file path.');
+    return resolve(directory, entry);
+  }
+  for (const location of ['.', 'src']) {
+    for (const name of ['Scene.jsx', 'Scene.tsx', 'Scene.js']) {
+      const candidate = resolve(directory, location, name);
+      const info = await stat(candidate).catch(error => {
+        if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+      });
+      if (info?.isFile()) return candidate;
+    }
+  }
+  throw new Error('No Scene.jsx, Scene.tsx or Scene.js found in the project or its src folder.');
+}
+
 export async function readProject(file, {inspect = false} = {}) {
   const directory = dirname(file);
   let source;
@@ -132,9 +149,8 @@ export async function readProject(file, {inspect = false} = {}) {
   try { config = JSON.parse(source); } catch (error) {
     throw new Error('Invalid JSON in ' + file + ': ' + error.message);
   }
-  if (!config || typeof config.entry !== 'string' || !config.entry.trim() ||
-      typeof config.gamePath !== 'string' || !config.gamePath.trim()) {
-    throw new Error(configName + ' needs an entry and gamePath.');
+  if (!config || typeof config.gamePath !== 'string' || !config.gamePath.trim()) {
+    throw new Error(configName + ' needs gamePath.');
   }
   const gamePath = resolve(directory, config.gamePath);
   if (!inspect) await requireGamePath(gamePath);
@@ -144,7 +160,7 @@ export async function readProject(file, {inspect = false} = {}) {
     typeof shader !== 'string' || shader === 'white' || !materialName.test(shader)) || new Set(shaders).size !== shaders.length) {
     throw new Error('shaders must list up to 15 unique HUD material names. White is built in.');
   }
-  return {...cap, directory, gamePath, shaders, entry: resolve(directory, config.entry),
+  return {...cap, directory, gamePath, shaders, entry: await resolveEntry(directory, config.entry),
     scene: assertScene(config.scene), menu: config.menu, slots: menuSlots(config.menu, cap.menuSlots)};
 }
 import {createHash} from 'node:crypto';

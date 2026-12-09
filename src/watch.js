@@ -8,6 +8,8 @@ import {createStore} from './components.js';
 import {createHudRoot} from './renderer.js';
 import {createFileTransport} from './file-transport.js';
 import {budget} from './protocol.js';
+import {imagePlugin, sceneBundle} from './scene-assets.js';
+import {watchTreeEntry, watchTreePlugin} from './watch-tree.js';
 
 export async function watchHud(options) {
   const onError = options.onError ?? console.error;
@@ -72,17 +74,17 @@ export async function watchHud(options) {
 
   let watcher;
   try {
+    const directory = options.directory ?? dirname(entry);
+    const assetOutput = options.assetOutput ?? join(directory, 'generated');
+    const plugins = [
+      watchTreePlugin(directory, [assetOutput]),
+      imagePlugin({...options, entry, directory, assetOutput}),
+      {name: 'publish-cod4-scene', setup: build => build.onEnd(reload)},
+    ];
     watcher = await context({
-      entryPoints: [entry],
+      ...sceneBundle(entry, plugins),
+      inject: [watchTreeEntry],
       outfile: join(cache, 'scene.mjs'),
-      bundle: true,
-      write: false,
-      format: 'esm',
-      platform: 'node',
-      packages: 'external',
-      jsx: 'automatic',
-      logLevel: 'silent',
-      plugins: [{name: 'publish-cod4-scene', setup: build => build.onEnd(reload)}],
     });
     await watcher.watch();
   } catch (error) {

@@ -1,7 +1,7 @@
 import {mkdir, writeFile} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
 
-export async function buildMenu(project, output) {
+export async function buildMenu(project, output, hudMaterials = []) {
   const {scene, menu, slots} = project;
   if (!menu) throw new Error('Add a menu block to cod4-react.json before building.');
   const name = 'react_ui_' + scene;
@@ -14,7 +14,7 @@ export async function buildMenu(project, output) {
     'itemDef { rect ' + rect + ' style WINDOW_STYLE_FILLED backcolor ' + color + ' visible 1 decoration }';
   const close = 'close self;';
   const items = [];
-  const materials = new Set();
+  const materials = new Set(hudMaterials);
   let y = 0;
   for (const {id, type, label: fallback, shader, width: imageWidth, height: imageHeight} of menu.items) {
     const width = type === 'image' ? (imageWidth ?? 288) : 288;

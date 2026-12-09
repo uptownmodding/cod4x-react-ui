@@ -28,8 +28,18 @@ export function Text({children, value, ...props}) {
   return createElement('cod4-text', {...usePosition(props), value: String(text)});
 }
 
-export function Image(props) {
-  return createElement('cod4-image', usePosition(props));
+export function Image({src, surface = 'hud', fps: _fps, ...props}) {
+  const positioned = usePosition(props);
+  if (surface === 'menu') return null;
+  if (src == null) return createElement('cod4-image', positioned);
+  if (typeof src !== 'object' || !src.shader) {
+    throw new TypeError('Image src must be built by cod4-react watch. For an existing material, use shader.');
+  }
+  const scale = Math.min(1, 128 / Math.max(src.width, src.height));
+  const width = props.width ?? Math.min(1024, Math.max(1, Math.round(props.height == null ?
+    src.width * scale : props.height * src.width / src.height)));
+  const height = props.height ?? Math.min(1024, Math.max(1, Math.round(width * src.height / src.width)));
+  return createElement('cod4-image', {...positioned, shader: src.shader, width, height, autoSlot: true});
 }
 
 export function Rect(props) {

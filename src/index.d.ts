@@ -42,7 +42,12 @@ export function Group(props: {x?: number; y?: number; alpha?: number; children?:
 export function Text(props: HudProps & {
   font?: Font; scale?: number; value?: string | number; children?: string | number;
 }): ReactNode;
-export function Image(props: HudProps & {width: number; height: number; shader: string}): ReactNode;
+export function Image(props:
+  | (HudProps & {width: number; height: number; shader: string; src?: never})
+  | (Partial<HudProps> & {
+    src: string; shader?: never; width?: number; height?: number; fps?: number; surface?: 'hud' | 'menu';
+  })
+): ReactNode;
 export function Rect(props: HudProps & {width: number; height: number}): ReactNode;
 export function MenuValue(props: {slot: number; value?: string; onAction?: ActionHandler}): ReactNode;
 
@@ -85,6 +90,8 @@ export interface FileTransport {
 export function createFileTransport(options: TransportOptions): Promise<FileTransport>;
 export function watchHud<T = Record<string, unknown>>(options: TransportOptions & Limits & {
   entry: string;
+  directory?: string;
+  assetOutput?: string;
   store?: Store<T>;
   slots?: Readonly<Record<string, number>>;
   onReload?: (framePath: string) => void;

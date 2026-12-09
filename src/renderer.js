@@ -77,6 +77,7 @@ const reconciler = Reconciler({
 
 export function createHudRoot(onFrame, options = {}) {
   const cap = budget(options);
+  const imageSlots = new WeakMap();
   const onError = options.onError ?? noop;
   let error, current, queued;
   let synchronous = false;
@@ -97,7 +98,7 @@ export function createHudRoot(onFrame, options = {}) {
     children: [],
     commit() {
       try {
-        const frame = snapshot(this.children.filter(node => !node.hidden), cap);
+        const frame = snapshot(this.children.filter(node => !node.hidden), cap, imageSlots);
         if (synchronous) {
           current = frame;
           return;

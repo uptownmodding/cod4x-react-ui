@@ -88,16 +88,36 @@ export function encodeNode({type, props}, cap) {
   return {menu, slot, line};
 }
 
-export function snapshot(nodes, cap) {
+export function snapshot(nodes, cap, previousSlots) {
   const lines = new Map();
   const actions = new Map();
+  const auto = nodes.filter(node => node.type === 'cod4-image' && node.props.autoSlot && node.props.slot == null);
+  const occupied = new Set(nodes
+    .filter(node => node.type !== 'cod4-menu-value' && node.props.slot != null)
+    .map(node => node.props.slot));
+  const picked = new Map();
+  for (const node of auto) {
+    const previous = previousSlots.get(node);
+    if (previous == null || occupied.has(previous)) continue;
+    picked.set(node, previous);
+    occupied.add(previous);
+  }
+  for (const node of auto) {
+    if (picked.has(node)) continue;
+    let slot = 0;
+    while (occupied.has(slot)) slot++;
+    if (slot >= cap.hudSlots) throw new RangeError('No free HUD slot for Image. Check the project HUD budget.');
+    picked.set(node, slot);
+    occupied.add(slot);
+  }
   for (const node of nodes) {
-    const entry = encodeNode(node, cap);
+    const entry = encodeNode(picked.has(node) ? {...node, props: {...node.props, slot: picked.get(node)}} : node, cap);
     const key = (entry.menu ? 'menu ' : 'HUD ') + entry.slot;
     if (lines.has(key)) throw new Error('Duplicate ' + key + ' slot');
     lines.set(key, entry.line);
     if (entry.action) actions.set(entry.slot, entry.action);
   }
+  for (const [node, slot] of picked) previousSlots.set(node, slot);
   return {
     lines: [...lines].sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => value),
     actions,

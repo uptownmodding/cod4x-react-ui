@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {appendFile, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {appendFile, mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
@@ -10,6 +10,7 @@ import {
   createFileTransport, createHudRoot, createStore, Group, MenuValue,
   Rect, Text, useStore, watchHud,
 } from '../src/index.js';
+import {collectSceneImages} from '../src/scene-assets.js';
 
 async function waitFor(fn, timeout = 5000) {
   const end = Date.now() + timeout;
@@ -120,4 +121,50 @@ test('JSX hot reload retains shared state and recovers after a bad edit', async 
   assert.ok((await read()).includes('=Original 9'));
   await writeFile(entry, source('Reloaded '));
   await waitFor(async () => (await read()).includes('=Reloaded 9'));
+});
+
+test('Image src resolves relative to its component and watch detects new and unimported files', async t => {
+  const directory = await mkdtemp(fileURLToPath(new URL('./.react-hud-cache-', import.meta.url)));
+  const entry = join(directory, 'Scene.jsx');
+  const assetOutput = join(directory, 'generated');
+  const widgets = join(directory, 'widgets');
+  const gamePath = join(directory, 'runtime');
+  await Promise.all([mkdir(assetOutput), mkdir(widgets)]);
+  await writeFile(entry, "import Art from './widgets/Art.jsx'; export default () => <Art />;");
+  await writeFile(join(widgets, 'Art.jsx'), `
+    import {Image as Art, Text} from '@uptown/cod4-react';
+    import * as UI from '@uptown/cod4-react';
+    export default () => <>
+      <Art src="./pulse.gif" />
+      <Text slot={0}>Ready</Text>
+      <UI.Image src="./pulse.gif" surface="menu" />
+    </>;
+  `);
+  const options = {entry, directory, assetOutput, gamePath, scene: 'media'};
+  const images = await collectSceneImages(options);
+  assert.deepEqual(images.map(image => image.surface), ['hud', 'menu']);
+  assert.equal(images[0].file, join(widgets, 'pulse.gif'));
+  assert.equal(images[0].material, images[1].material);
+  await writeFile(join(assetOutput, images[0].material + '.asset.json'), '{"width":300,"height":150}');
+  const errors = [];
+  let reloads = 0;
+  const watcher = await watchHud({...options, onReload: () => reloads++, onError: error => errors.push(error)});
+  t.after(async () => {
+    await watcher.close();
+    await rm(directory, {force: true, recursive: true});
+  });
+  await waitFor(() => reloads === 1);
+  const lines = (await readFile(watcher.path, 'ascii')).split('\n');
+  assert.ok(lines.some(line => line.startsWith('T|0|') && line.endsWith('=Ready')));
+  const image = lines.find(line => line.startsWith('I|1|')).split('|');
+  assert.deepEqual(image.slice(17, 19), ['128', '64']);
+  assert.equal(image.at(-1), '=' + images[0].material);
+  assert.equal(lines.filter(line => line.startsWith('I|')).length, 1);
+  const unimported = join(widgets, 'unimported.tsx');
+  await writeFile(unimported, 'export const value = 1;');
+  await waitFor(() => reloads >= 2);
+  const previous = reloads;
+  await writeFile(unimported, 'export const value = 2;');
+  await waitFor(() => reloads > previous);
+  assert.deepEqual(errors, []);
 });

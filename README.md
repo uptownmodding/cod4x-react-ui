@@ -7,7 +7,7 @@ Write reusable React HUDs and menu logic for CoD4x dedicated servers. The native
 From a new UI folder, with Node 22.12 or newer, Python 3, and Git installed:
 
 ```sh
-npm install react@~19.2 github:uptownmodding/cod4x-react-ui#v0.2.0
+npm install react@~19.2 github:uptownmodding/cod4x-react-ui#v0.3.0
 npx cod4-react install-server /path/to/cod4x-server
 npx cod4-react init --game-path /path/to/active/server/mod
 npx cod4-react watch
@@ -34,15 +34,24 @@ self hype\ui\react_ui_welcome::open(); // In the event that opens the menu.
 
 Build the mod fastfile once for a layout change. Text and button handlers hot-reload through React. The generated GSC module precaches the native menu and forwards clicks from that menu to the native renderer.
 
-## Add images and flipbooks
+## Add GIFs and still images in JSX
 
-Set `src` on a menu image to embed a GIF as-is in your project.
+```jsx
+import {Image} from '@uptown/cod4-react';
 
-```json
-{"id":"banner","type":"image","src":"./pulse.gif"}
+export default function Scene() {
+  return (
+    <>
+      <Image src="./pulse.gif" x={24} y={70} />
+      <Image src="./pulse.gif" surface="menu" />
+    </>
+  );
+}
 ```
 
-Run `npx cod4-react build-menu --sdk /path/to/CoD4`. Paths are relative to `cod4-react.json`. PNG and other still images work the same way. GIFs loop at their original total duration. Variable frame delays are sampled into the atlas. Set `"fps": 15` on the item to use a fixed playback rate instead. Leave the dimensions out to fit the image to the row.
+`src` is relative to the component file. The HUD image picks a free slot and fits within 128×128 by default. Supply `slot`, `width`, or `height` as needed. `surface="menu"` adds a static image row to the native menu built by `build-menu`. The two placements above share one material and one texture atlas. GIFs keep their total loop duration, and `fps={15}` overrides the timing. PNG and other stills use the same `src` prop.
+
+Run `npx cod4-react build-menu --sdk /path/to/CoD4` to discover the assets and generate the menu. For a HUD-only build, use `npx cod4-react build-assets --sdk /path/to/CoD4`. Use the generated CSV for linking and the printed server flags for HUD materials. Existing menus can also declare image rows in JSON.
 
 To prepare an asset independently:
 
@@ -59,6 +68,8 @@ Install Pillow for both asset workflows. Stage the generated `raw` files with yo
 ## Author and hot-reload
 
 A development scene exports a default React component and optionally `initialState`. Save JSX or a local dependency to reload it. Build errors and invalid scenes leave the last valid scene visible. Shared store state survives successful reloads. Component-local hooks work normally during play and start fresh when their component code reloads.
+
+`watch` finds `Scene.jsx`, `Scene.tsx`, or `Scene.js` in the project root or `src`. It watches the whole source tree, including files that are added or renamed, and skips dependencies and generated files. Compose the screen through normal React imports. Changes to source art still go through the asset build and fastfile link. Set `entry` in the project configuration only when using a different entry point.
 
 ```jsx
 import {Group, MenuValue, Rect, Text, useStore} from '@uptown/cod4-react';

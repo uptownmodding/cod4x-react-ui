@@ -1,18 +1,20 @@
 #!/usr/bin/env node
 import {parseArgs} from 'node:util';
 import {spawnSync} from 'node:child_process';
-import {readFile, stat} from 'node:fs/promises';
+import {mkdir, readFile, stat, writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {buildMenu} from './menu.js';
 import {assertScene, configName, embeddedImages, initProject, readProject, requireGamePath, startup} from './project.js';
+import {collectSceneImages, imageMetadata} from './scene-assets.js';
 import {watchHud} from './watch.js';
 
 const help = `cod4-react init --game-path <active-server-mod-directory> [--scene welcome]
 cod4-react install-server <cod4x-source-directory>
-cod4-react watch [--config cod4-react.json]
+cod4-react watch [--config cod4-react.json] [--out generated]
 cod4-react doctor [--config cod4-react.json]
 cod4-react build-menu [--out generated] [--sdk <cod4-root>] [--config cod4-react.json]
+cod4-react build-assets [--out generated] [--sdk <cod4-root>] [--config cod4-react.json]
 cod4-react asset <image-or-frame-directory> --name <material> [--fps <frames-per-second>] [--sdk <cod4-root>] [--out generated/assets]
 
 Existing projects can still use watch <scene.jsx> --scene <name> --game-path <directory>.`;
@@ -23,7 +25,8 @@ async function doctor(project) {
     if (error.code === 'ENOENT') return null;
     throw error;
   }))?.isFile()) throw new Error('React entry not found: ' + project.entry);
-  console.log('Entry: ' + project.entry + '\nServer mod: ' + project.gamePath + '\nServer launch: ' + startup(project.scene, project.shaders));
+  const images = await collectSceneImages(project);
+  console.log('Entry: ' + project.entry + '\nServer mod: ' + project.gamePath + '\nServer launch: ' + startup(project.scene, hudShaders(project, images)));
   const base = join(project.gamePath, 'uptown-react-hud', project.scene);
   async function read(path) {
     try { return await readFile(path, 'ascii'); }
@@ -94,30 +97,40 @@ async function main() {
     await doctor(await readProject(file, {inspect: true}));
     return;
   }
-  if (command === 'build-menu' && !target) {
+  if ((command === 'build-menu' || command === 'build-assets') && !target) {
     const project = await readProject(file, {inspect: true});
     const output = resolve(project.directory, values.out ?? 'generated');
-    const images = embeddedImages(project);
-    for (const {item, file, material} of images) {
-      const code = importAsset(file, material, item.fps, output);
+    const jsxImages = await collectSceneImages(project);
+    const shaders = hudShaders(project, jsxImages);
+    const menuImages = command === 'build-menu' ? embeddedImages(project) : [];
+    const assets = new Map([...menuImages, ...jsxImages].map(image => [image.material, image]));
+    for (const {file, material, fps, item} of assets.values()) {
+      const code = importAsset(file, material, fps ?? item?.fps, output);
       if (code) { process.exitCode = code; return; }
-      item.shader = material;
-      const {width, height} = JSON.parse(await readFile(join(output, material + '.asset.json'), 'utf8'));
-      item.height ??= Math.max(16, Math.min(60, Math.round(288 * height / width)));
-      item.width ??= Math.max(16, Math.min(288, Math.round(item.height * width / height)));
     }
-    if (images.length && values.sdk) {
+    if (assets.size && values.sdk) {
       const code = python('shader-compiler.py', [resolve(values.sdk), output]);
       if (code) { process.exitCode = code; return; }
     }
-    const menu = await buildMenu(project, output);
-    console.log('Wrote ' + menu.files.join(', ') + ' in ' + output);
-    console.log('Include ' + menu.name + '.csv in the fastfile build and add the generated source files to the mod.');
-    if (images.length) {
-      console.log(values.sdk ? 'Stage generated/raw with your SDK assets and ship the generated images with your mod.' :
+    if (command === 'build-assets') {
+      if (!assets.size) { console.log('No Image src assets in the React scene.'); return; }
+      await mkdir(output, {recursive: true});
+      const manifest = join(output, 'react_ui_' + project.scene + '_assets.csv');
+      await writeFile(manifest, [...assets.keys()].map(name => 'material,' + name + '\n').join(''));
+      console.log('Include ' + manifest + ' in the fastfile build.');
+    } else {
+      await addMenuImages(project, output, menuImages, jsxImages);
+      const hudMaterials = jsxImages.filter(image => image.surface === 'hud').map(image => image.material);
+      const menu = await buildMenu(project, output, hudMaterials);
+      console.log('Wrote ' + menu.files.join(', ') + ' in ' + output);
+      console.log('Include ' + menu.name + '.csv in the fastfile build and add the generated source files to the mod.');
+      console.log('Map init: ' + menu.script + '::init();\nOpen for a player: self ' + menu.script + '::open();');
+    }
+    if (assets.size) {
+      console.log(values.sdk ? 'Stage the generated raw directory with your SDK assets and ship the images with your mod.' :
         'Image asset sources exported. Pass --sdk on Windows to compile and convert them automatically.');
     }
-    console.log('Map init: ' + menu.script + '::init();\nOpen for a player: self ' + menu.script + '::open();');
+    if (shaders.length) console.log('Server launch: ' + startup(project.scene, shaders));
     return;
   }
   if (command !== 'watch') throw new Error('Invalid command or missing arguments. See cod4-react --help.');
@@ -128,6 +141,7 @@ async function main() {
   } : await readProject(file);
   const running = await watchHud({
     ...project,
+    assetOutput: resolve(project.directory ?? process.cwd(), values.out ?? 'generated'),
     onReload: path => console.log('Published ' + path),
   });
   for (const signal of ['SIGINT', 'SIGTERM']) {
@@ -136,6 +150,31 @@ async function main() {
       process.exitCode = 1;
     }));
   }
+}
+
+function hudShaders(project, images) {
+  const shaders = [...new Set([...project.shaders, ...images
+    .filter(image => image.surface === 'hud').map(image => image.material)])];
+  if (shaders.length > 15) throw new Error('This scene has more than 15 distinct HUD materials, the native limit.');
+  return shaders;
+}
+
+async function addMenuImages(project, output, legacy, jsx) {
+  const menuImages = jsx.filter(image => image.surface === 'menu');
+  if (menuImages.length) project.menu ??= {title: project.scene.replaceAll('_', ' '), items: []};
+  const declarations = menuImages.map((image, index) => ({
+    material: image.material, item: {id: 'jsx_image_' + index, type: 'image', width: image.width, height: image.height},
+  }));
+  if (project.menu && project.menu.items.length + declarations.length > 10) {
+    throw new Error('A menu can contain up to 10 rows, including Image declarations in JSX.');
+  }
+  for (const {item, material} of [...legacy, ...declarations]) {
+    const {width, height} = imageMetadata(await readFile(join(output, material + '.asset.json'), 'utf8'));
+    item.shader = material;
+    item.height ??= Math.max(16, Math.min(60, Math.round((item.width ?? 288) * height / width)));
+    item.width ??= Math.max(16, Math.min(288, Math.round(item.height * width / height)));
+  }
+  if (declarations.length) project.menu.items.push(...declarations.map(declaration => declaration.item));
 }
 
 function importAsset(file, name, fps, output) {
