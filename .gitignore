@@ -1,0 +1,4 @@
+node_modules/
+.react-hud-cache/
+__pycache__/
+*.tgz

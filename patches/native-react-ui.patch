@@ -1,0 +1,78 @@
+diff --git a/src/g_hud.c b/src/g_hud.c
+--- a/src/g_hud.c
++++ b/src/g_hud.c
+@@ -25,6 +25,7 @@
+ #include "g_shared.h"
+ #include "g_sv_shared.h"
+ #include "scr_vm.h"
++#include "uptown_react_ui.h"
+ 
+ 
+ #ifndef NDEBUG
+@@ -221,6 +222,8 @@ void __cdecl HudElem_ClientDisconnect(struct gentity_s *ent)
+ {
+   unsigned int i;
+ 
++  Uptown_ReactUI_Disconnect(ent->s.number);
++
+   for ( i = 0; i < 1024; ++i )
+   {
+     if ( g_hudelems[i].elem.type )
+diff --git a/src/scr_vm_functions.c b/src/scr_vm_functions.c
+--- a/src/scr_vm_functions.c
++++ b/src/scr_vm_functions.c
+@@ -2210,7 +2210,7 @@
+     Scr_Error("GScr_NewClientHudElem: Exceeded limit of Hudelems");
+ }
+ 
+-static qboolean Scr_CanFreeLocalizedConfigString(unsigned int index)
++qboolean Scr_CanFreeLocalizedConfigString(unsigned int index)
+ {
+     int i = 0;
+     mvabuf;
+diff --git a/src/scr_vm_main.c b/src/scr_vm_main.c
+--- a/src/scr_vm_main.c
++++ b/src/scr_vm_main.c
+@@ -27,4 +27,5 @@
+ #include "cmd.h"
+ #include "misc.h"
++#include "uptown_react_ui.h"
+ #include "sys_main.h"
+ #include "sv_bots.h"
+@@ -627,4 +628,5 @@
+     if (!initialized)
+     {
++        Uptown_ReactUI_Register();
+         Scr_AddStockFunctions();
+         Scr_AddStockMethods();
+diff --git a/src/sv_game.c b/src/sv_game.c
+--- a/src/sv_game.c
++++ b/src/sv_game.c
+@@ -30,4 +30,5 @@
+ #include "g_public.h"
+ #include "dobj.h"
++#include "uptown_react_ui.h"
+ #include "xassets/xmodel.h"
+ #include "xassets/sounds.h"
+@@ -769,4 +770,5 @@
+   unsigned int time;
+ 
++  Uptown_ReactUI_Reset();
+   PIXBeginNamedEvent(-1, "SV_InitGameVM");
+   G_ResetEntityParsePoint();
+diff --git a/src/sv_main.c b/src/sv_main.c
+--- a/src/sv_main.c
++++ b/src/sv_main.c
+@@ -38,4 +38,5 @@
+ #include "punkbuster.h"
+ #include "sys_thread.h"
++#include "uptown_react_ui.h"
+ #include "sys_main.h"
+ #include "scr_vm.h"
+@@ -4222,4 +4223,6 @@
+     SV_RunFrameXAC();
+ 
++    Uptown_ReactUI_Frame();
++
+     // send messages back to the clients
+     SV_SendClientMessages();
