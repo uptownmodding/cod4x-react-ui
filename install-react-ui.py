@@ -12,7 +12,10 @@ OVERLAY = Path(__file__).resolve().parent
 PATCH = OVERLAY / "patches/native-react-ui.patch"
 SOURCES = ("uptown_react_ui.c", "uptown_react_ui.h", "uptown_react_ui_protocol.h")
 PREVIOUS = {
-    "uptown_react_ui.c": "808e0742e0a0c28e33d5c73971d692f3e54440c1ed35489bdaad6ca74fd8d04d",
+    "uptown_react_ui.c": {
+        "808e0742e0a0c28e33d5c73971d692f3e54440c1ed35489bdaad6ca74fd8d04d",
+        "b7df4b44c2aa34da9db0eeffd34851a899d8d19e102d2527230870f676295a94",
+    },
 }
 
 
@@ -60,7 +63,7 @@ def install(source):
         normalized = installed.replace(b"\r\n", b"\n")
         if normalized == content.replace(b"\r\n", b"\n"):
             continue
-        if sha256(normalized).hexdigest() != PREVIOUS.get(name):
+        if sha256(normalized).hexdigest() not in PREVIOUS.get(name, ()):
             raise ValueError(f"Existing file has local changes: {destination}")
         pending[destination] = (installed, content)
 

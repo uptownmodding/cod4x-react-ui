@@ -75,6 +75,12 @@ const reconciler = Reconciler({
   HostTransitionContext: createContext(null),
 });
 
+/**
+ * Create a native HUD React root for programmatic rendering.
+ * @param {(frame: import('@uptown/cod4-react').Frame) => void} onFrame
+ * @param {import('@uptown/cod4-react').Limits & import('@uptown/cod4-react').ErrorHandler} [options]
+ * @returns {import('@uptown/cod4-react').HudRoot}
+ */
 export function createHudRoot(onFrame, options = {}) {
   const cap = budget(options);
   const imageSlots = new WeakMap();

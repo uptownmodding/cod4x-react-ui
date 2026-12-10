@@ -5,11 +5,9 @@ import {budget, safeText, sceneName} from './protocol.js';
 export const configName = 'cod4-react.json';
 const materialName = /^[a-z0-9_][a-z0-9_/-]{0,62}$/;
 
-const starter = `import {MenuValue, Text, useStore} from '@uptown/cod4-react';
+const starter = `import {defineScene, MenuButton, MenuText, Text, useStore} from '@uptown/cod4-react';
 
-export const initialState = {clicks: 0};
-
-export default function Welcome({store, menu}) {
+export default defineScene({initialState: {clicks: 0}, menu: ['status', 'increment']}, function Welcome({store, menu}) {
   const clicks = useStore(store, state => state.clicks);
   return (
     <>
@@ -17,13 +15,22 @@ export default function Welcome({store, menu}) {
         from={{x: 4, alpha: 0}} animate={{moveMs: 220, fadeMs: 220}}>
         {'CoD4 React / ' + clicks + ' clicks'}
       </Text>
-      <MenuValue slot={menu.status} value={clicks + ' clicks'} />
-      <MenuValue slot={menu.increment} value="Add one"
-        onAction={() => store.set(state => ({clicks: state.clicks + 1}))} />
+      <MenuText slot={menu.status} value={clicks + ' clicks'} />
+      <MenuButton slot={menu.increment} label="Add one"
+        onPress={() => store.set(state => ({clicks: state.clicks + 1}))} />
     </>
   );
-}
+});
 `;
+
+const tsConfig = {
+  compilerOptions: {
+    target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', jsx: 'react-jsx', strict: true,
+    noUncheckedIndexedAccess: true, skipLibCheck: true, noEmit: true,
+  },
+  include: ['**/*.ts', '**/*.tsx'],
+  exclude: ['node_modules', 'generated', '.react-hud-cache'],
+};
 
 const starterMenu = {
   title: 'Welcome',
@@ -56,12 +63,15 @@ export function startup(scene, shaders = []) {
   return shaders.length ? setting + ' +set react_ui_shaders ' + shaders.join(',') : setting;
 }
 
-export async function initProject(directory, {gamePath, scene = 'welcome'}) {
+export async function initProject(directory, {gamePath, scene = 'welcome', typescript = true}) {
   assertScene(scene);
   const game = await requireGamePath(gamePath);
   const storedPath = relative(directory, game);
+  const entry = typescript ? 'Scene.tsx' : 'Scene.jsx';
   const config = {
+    $schema: './node_modules/@uptown/cod4-react/cod4-react.schema.json',
     scene,
+    ...(typescript ? {entry: './' + entry} : {}),
     gamePath: (storedPath || '.').replaceAll('\\', '/'),
     menu: starterMenu,
   };
@@ -71,10 +81,15 @@ export async function initProject(directory, {gamePath, scene = 'welcome'}) {
     if (error.code === 'EEXIST') throw new Error(configName + ' already exists in this project.');
     throw error;
   });
-  await writeFile(join(directory, 'Scene.jsx'), starter, {flag: 'wx'}).catch(error => {
+  await writeFile(join(directory, entry), (typescript ? '' : '// @ts-check\n') + starter, {flag: 'wx'}).catch(error => {
     if (error.code !== 'EEXIST') throw error;
   });
-  return file;
+  if (typescript) {
+    await writeFile(join(directory, 'tsconfig.json'), JSON.stringify(tsConfig, null, 2) + '\n', {flag: 'wx'}).catch(error => {
+      if (error.code !== 'EEXIST') throw error;
+    });
+  }
+  return {file, entry};
 }
 
 export function menuSlots(menu, limit) {
@@ -161,6 +176,6 @@ export async function readProject(file, {inspect = false} = {}) {
     throw new Error('shaders must list up to 15 unique HUD material names. White is built in.');
   }
   return {...cap, directory, gamePath, shaders, entry: await resolveEntry(directory, config.entry),
-    scene: assertScene(config.scene), menu: config.menu, slots: menuSlots(config.menu, cap.menuSlots)};
+    scene: assertScene(config.scene), menu: config.menu, slots: menuSlots(config.menu, cap.menuSlots), gsc: config.gsc};
 }
 import {createHash} from 'node:crypto';

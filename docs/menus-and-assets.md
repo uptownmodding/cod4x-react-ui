@@ -21,6 +21,30 @@ Build the shell whenever you change its layout. Restart `watch` after changing t
 npx cod4-react build-menu
 ```
 
+## Install the generated GSC automatically
+
+Pass your mod's source root and fastfile CSV to the menu build. If your mod has an existing player action meant to open the popup, point `--open-hook` to its function.
+
+```sh
+npx cod4-react build-menu --mod-source ../my-mod/src --manifest ../my-mod/zone_source/mod.csv --open-hook "maps/mp/gametypes/ui_actions.gsc#OpenRoundDesk"
+```
+
+The command copies the generated menu and GSC module into the source tree, adds the fastfile rows, and writes the fully qualified GSC calls into marked blocks. It defaults to `maps/mp/gametypes/_callbacksetup.gsc#CodeCallback_StartGameType` for precaching. Use `--map-hook "relative/path.gsc#Function"` if your mod initializes in a different place.
+
+Open hooks run at the closing brace of the selected player function, after its normal checks. Choose an action whose successful path reaches that brace. Without an open hook, the installer still precaches the menu and prints the call for your chosen player action.
+
+Save `gsc.modSource`, `gsc.manifest`, and any hook paths in your config to make subsequent builds a plain `npx cod4-react build-menu`. Paths resolve beside the config file.
+
+```json
+{
+  "modSource": "../my-mod/src",
+  "manifest": "../my-mod/zone_source/mod.csv",
+  "openHook": "maps/mp/gametypes/ui_actions.gsc#OpenRoundDesk"
+}
+```
+
+The same installation reads `gsc.events` to generate your [gameplay event calls](game-events.md#generate-a-mode-specific-event). The generator records the edited script paths in the output directory, so repeated builds replace its own blocks and remove hooks you dropped from the config. Review the mod's diff before linking. Stage generated art through the mod's normal asset pipeline.
+
 ## Embed a GIF in JSX
 
 Put the GIF next to the component that uses it and pass its literal relative path to `Image`.

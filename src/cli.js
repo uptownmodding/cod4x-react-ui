@@ -5,15 +5,17 @@ import {mkdir, readFile, stat, writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {buildMenu} from './menu.js';
+import {integrateMenu} from './gsc-integration.js';
 import {assertScene, configName, embeddedImages, initProject, readProject, requireGamePath, startup} from './project.js';
 import {collectSceneImages, imageMetadata} from './scene-assets.js';
 import {watchHud} from './watch.js';
 
-const help = `cod4-react init --game-path <active-server-mod-directory> [--scene welcome]
+const help = `cod4-react init --game-path <active-server-mod-directory> [--scene welcome] [--javascript]
 cod4-react install-server <cod4x-source-directory>
 cod4-react watch [--config cod4-react.json] [--out generated]
 cod4-react doctor [--config cod4-react.json]
 cod4-react build-menu [--out generated] [--sdk <cod4-root>] [--config cod4-react.json]
+  [--mod-source <dir> --manifest <csv> --map-hook <file#function> --open-hook <file#function>]
 cod4-react build-assets [--out generated] [--sdk <cod4-root>] [--config cod4-react.json]
 cod4-react asset <image-or-frame-directory> --name <material> [--fps <frames-per-second>] [--sdk <cod4-root>] [--out generated/assets]
 
@@ -64,6 +66,12 @@ async function main() {
       'name': {type: 'string'},
       'fps': {type: 'string'},
       'sdk': {type: 'string'},
+      'mod-source': {type: 'string'},
+      'manifest': {type: 'string'},
+      'map-hook': {type: 'string'},
+      'open-hook': {type: 'string'},
+      'typescript': {type: 'boolean'},
+      'javascript': {type: 'boolean'},
       'help': {type: 'boolean'},
     },
   });
@@ -86,8 +94,9 @@ async function main() {
   }
   if (command === 'init' && !target) {
     const scene = values.scene ?? 'welcome';
-    await initProject(process.cwd(), {gamePath: values['game-path'], scene});
-    console.log('Created ' + configName + ' and Scene.jsx.');
+    if (values.typescript && values.javascript) throw new Error('Choose TypeScript or --javascript for the starter.');
+    const {entry} = await initProject(process.cwd(), {gamePath: values['game-path'], scene, typescript: !values.javascript});
+    console.log('Created ' + configName + ' and ' + entry + '.');
     console.log('Add ' + startup(scene) + ' before the map on your server command line.');
     console.log('Run cod4-react watch. For a clickable menu, run cod4-react build-menu.');
     return;
@@ -122,9 +131,24 @@ async function main() {
       await addMenuImages(project, output, menuImages, jsxImages);
       const hudMaterials = jsxImages.filter(image => image.surface === 'hud').map(image => image.material);
       const menu = await buildMenu(project, output, hudMaterials);
+      const modSource = values['mod-source'] ? resolve(values['mod-source']) :
+        project.gsc?.modSource && resolve(project.directory, project.gsc.modSource);
+      const manifest = values.manifest ? resolve(values.manifest) :
+        project.gsc?.manifest && resolve(project.directory, project.gsc.manifest);
       console.log('Wrote ' + menu.files.join(', ') + ' in ' + output);
-      console.log('Include ' + menu.name + '.csv in the fastfile build and add the generated source files to the mod.');
-      console.log('Map init: ' + menu.script + '::init();\nOpen for a player: self ' + menu.script + '::open();');
+      if (modSource) {
+        const integrated = await integrateMenu({modSource, output, project, menu, manifest,
+          mapHook: values['map-hook'], openHook: values['open-hook']});
+        console.log('Installed the menu and generated the GSC calls in ' + integrated.entry + '.');
+        if (integrated.opener) console.log('Menu open hook: ' + integrated.opener);
+        if (integrated.events) console.log('Generated ' + integrated.events + ' game event hook(s).');
+      } else {
+        console.log('Add the generated source files to the mod. Map init: ' + menu.script + '::init();');
+      }
+      if (!manifest || !modSource) console.log('Include ' + menu.name + '.csv in the fastfile build.');
+      if (!(modSource && (values['open-hook'] || project.gsc?.openHook))) {
+        console.log('Open for a player: self ' + menu.script + '::open();');
+      }
     }
     if (assets.size) {
       console.log(values.sdk ? 'Stage the generated raw directory with your SDK assets and ship the images with your mod.' :

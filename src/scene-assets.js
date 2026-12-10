@@ -4,6 +4,7 @@ import {dirname, extname, isAbsolute, join, relative, resolve} from 'node:path';
 import {parse} from '@babel/parser';
 import traverseModule from '@babel/traverse';
 import {build} from 'esbuild';
+import {typeCheckScene} from './type-check.js';
 
 const traverse = traverseModule.default ?? traverseModule;
 const imageExtensions = new Set(['.apng', '.gif', '.jpg', '.jpeg', '.png', '.tga', '.webp']);
@@ -11,7 +12,7 @@ const sourcePath = file => file.replaceAll('\\', '/');
 const hash = value => createHash('sha256').update(value).digest('hex').slice(0, 12);
 
 export function sceneBundle(entry, plugins) {
-  return {entryPoints: [entry], bundle: true, write: false, format: 'esm',
+  return {entryPoints: [entry], bundle: true, write: false, metafile: true, format: 'esm',
     platform: 'node', packages: 'external', jsx: 'automatic', logLevel: 'silent', plugins};
 }
 
@@ -124,7 +125,8 @@ export function imagePlugin({entry, directory = dirname(entry), scene, assetOutp
 export async function collectSceneImages(project) {
   const collect = [];
   try {
-    await build(sceneBundle(project.entry, [imagePlugin({...project, collect})]));
+    const result = await build(sceneBundle(project.entry, [imagePlugin({...project, collect})]));
+    await typeCheckScene(project)(result.metafile.inputs);
   } catch (error) {
     throw new Error(error.errors?.map(item => item.text).join('\n') || error.message);
   }

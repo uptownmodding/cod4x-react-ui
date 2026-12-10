@@ -10,21 +10,33 @@ import {createFileTransport} from './file-transport.js';
 import {budget} from './protocol.js';
 import {imagePlugin, sceneBundle} from './scene-assets.js';
 import {watchTreeEntry, watchTreePlugin} from './watch-tree.js';
+import {createGameEvents, GameEventsProvider} from './game-events.js';
+import {isSceneComponent} from './scene.js';
+import {typeCheckScene} from './type-check.js';
 
+/**
+ * Start a scene watcher with persistent shared state and game event subscriptions.
+ * @template State
+ * @param {import('@uptown/cod4-react').WatchOptions<State>} options
+ * @returns {Promise<import('@uptown/cod4-react').Watcher<State>>}
+ */
 export async function watchHud(options) {
   const onError = options.onError ?? console.error;
   const cap = budget(options);
   const entry = resolve(options.entry);
+  const check = typeCheckScene({...options, entry});
   const cache = join(dirname(entry), '.react-hud-cache');
   await mkdir(cache, {recursive: true});
   let active, state = options.store;
   let closing = false, switching = false;
   let gameHandler;
+  const events = options.events ?? createGameEvents({onError});
   const transport = await createFileTransport({
     ...options, onError,
     async onGameEvent(event) {
-      await options.onGameEvent?.(event);
-      if (gameHandler) await gameHandler(event, state);
+      await events.publish(event);
+      try { await options.onGameEvent?.(event); } catch (error) { onError(error); }
+      if (!closing) await gameHandler?.(event, state);
     },
   });
 
@@ -38,20 +50,31 @@ export async function watchHud(options) {
     let candidate;
     let latest;
     try {
+      await check(result.metafile.inputs);
+      if (closing) return;
       await writeFile(filename, result.outputFiles[0].contents, {flag: 'wx'});
       const app = await import(pathToFileURL(filename).href);
-      if (typeof app.default !== 'function') throw new TypeError('Export a default React scene component');
+      if (!isSceneComponent(app.default)) throw new TypeError('Export a default React scene component');
       if (app.onGameEvent != null && typeof app.onGameEvent !== 'function') {
         throw new TypeError('onGameEvent must be a function');
       }
       if (closing) return;
-      const store = state ?? createStore(app.initialState ?? {});
+      const store = state ?? createStore(app.initialState ?? app.default.initialState ?? {});
       // Isolate candidate effects and validators from the active file publisher.
       candidate = createHudRoot(frame => {
         latest = frame;
         if (active === candidate && !closing && !switching) transport.publish(frame).catch(onError);
       }, {...cap, onError: error => { if (active === candidate) onError(error); }});
-      const frame = candidate.render(createElement(app.default, {store, menu: options.slots ?? {}}));
+      const rootEvents = {
+        ...events,
+        subscribe(name, handler, filter) {
+          return events.subscribe(name, event => {
+            if (active === candidate && !closing) return handler(event);
+          }, filter);
+        },
+      };
+      const frame = candidate.render(createElement(GameEventsProvider, {events: rootEvents},
+        createElement(app.default, {store, menu: options.slots ?? {}})));
       if (!frame) throw new Error('The scene did not commit on its first render');
       switching = true;
       await transport.publish(frame);
@@ -96,6 +119,7 @@ export async function watchHud(options) {
   return {
     path: transport.path,
     get store() { return state; },
+    events,
     async close() {
       if (closing) return;
       closing = true;

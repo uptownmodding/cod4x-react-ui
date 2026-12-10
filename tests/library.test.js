@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {appendFile, mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {appendFile, mkdir, mkdtemp, readFile, rename, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
@@ -7,8 +7,8 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {createElement as h, Fragment, useState} from 'react';
 import {
-  createFileTransport, createHudRoot, createStore, Group, MenuValue,
-  Rect, Text, useStore, watchHud,
+  Badge, createFileTransport, createHudRoot, createStore, defineEvents, Grid, Group, MenuPager, MenuSelect, MenuValue,
+  Panel, ProgressBar, Rect, Text, Timer, useStore, watchHud,
 } from '../src/index.js';
 import {collectSceneImages} from '../src/scene-assets.js';
 
@@ -167,4 +167,131 @@ test('Image src resolves relative to its component and watch detects new and uni
   await writeFile(unimported, 'export const value = 2;');
   await waitFor(() => reloads > previous);
   assert.deepEqual(errors, []);
+});
+
+test('the event stream serializes async handlers and keeps long typed events across reads and rotation', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'cod4-react-events-'));
+  const order = [];
+  const errors = [];
+  const transport = await createFileTransport({
+    gamePath: directory, scene: 'typed', onError: error => errors.push(error.message),
+    async onGameEvent(event) {
+      if (event.name === 'first') await delay(40);
+      if (event.name === 'bad') throw new Error('handler failed');
+      order.push(event);
+    },
+  });
+  t.after(async () => {
+    await transport.close();
+    await rm(directory, {force: true, recursive: true});
+  });
+  const events = transport.path.replace(/\.frame$/, '.events');
+  const fullValue = 'x'.repeat(92) + '"|;\\';
+  const encoded = Buffer.from(fullValue).toString('hex');
+  await writeFile(events, 'x'.repeat(4000) + '\nE|first|-1|=A\nE|bad|-1|=B\n' +
+    'D|details|5|round=n4|origin=v1,2.5,3|mode=s' + encoded + '|missing=z\n' +
+    'D|invalid|5|round=n4|round=n5\n');
+  await waitFor(() => order.length === 2);
+  assert.deepEqual(order.map(event => event.name), ['first', 'details']);
+  assert.deepEqual(order[1].data, {round: 4, origin: [1, 2.5, 3], mode: fullValue, missing: null});
+  assert.deepEqual(errors, ['handler failed']);
+  await rename(events, events + '.old');
+  await writeFile(events, 'x'.repeat(5000) + '\nE|rotated|-1|=C\n');
+  await waitFor(() => order.length === 3);
+  assert.equal(order.at(-1).name, 'rotated');
+});
+
+test('typed event contracts validate fields and safely convert GSC booleans', () => {
+  const events = defineEvents({phase: 'text', round: {number: 'number', ready: 'boolean', spawn: 'vector'}});
+  const round = {name: 'round', scene: 'welcome', playerSlot: -1, value: ''};
+  assert.deepEqual(events.parse({...round, data: {number: 3, ready: 1, spawn: [1, 2, 3], discarded: 'x'}})?.data,
+    {number: 3, ready: true, spawn: [1, 2, 3]});
+  assert.equal(events.parse({...round, data: {number: '3', ready: 1, spawn: [1, 2, 3]}}), undefined);
+  assert.equal(events.parse({...round, data: {number: 3, ready: 2, spawn: [1, 2, 3]}}), undefined);
+  assert.equal(events.parse({...round, name: 'phase', value: 'warmup'})?.value, 'warmup');
+});
+
+test('game event hooks keep typed state during reload and filter effects by player slot', async t => {
+  const directory = await mkdtemp(fileURLToPath(new URL('./.react-hud-cache-', import.meta.url)));
+  const entry = join(directory, 'Scene.jsx');
+  const errors = [];
+  const source = prefix => `
+    import {Text,useGameData,useGameEvent,useGameValue,useStore} from '@uptown/cod4-react';
+    export const initialState = {calls:0};
+    export default function Scene({store}) {
+      const data = useGameData('round_info', {round:0}, {playerSlot:7});
+      const map = useGameValue('map_start', 'pending');
+      const calls = useStore(store, state => state.calls);
+      useGameEvent('round_info', () => store.set(state => ({calls:state.calls+1})), {playerSlot:7});
+      return <Text slot={0}>{${JSON.stringify(prefix)} + map + '/' + data.round + '/' + calls}</Text>;
+    }`;
+  await writeFile(entry, source('before/'));
+  const watcher = await watchHud({entry, gamePath: directory, scene: 'hooks', onError: err => errors.push(err)});
+  t.after(async () => {
+    await watcher.close();
+    await rm(directory, {force: true, recursive: true});
+  });
+  const events = watcher.path.replace(/\.frame$/, '.events');
+  const ready = expected => waitFor(async () => (await readFile(watcher.path, 'ascii').catch(error => {
+    if (error.code === 'ENOENT') return '';
+    throw error;
+  })).includes(expected));
+  await ready('=before/pending/0/0');
+  await appendFile(events, 'E|map_start|-1|=mp_crash\nD|round_info|2|round=n99\nD|round_info|7|round=n4\n');
+  await ready('=before/mp_crash/4/1');
+  await writeFile(entry, source('after/'));
+  await ready('=after/mp_crash/4/1');
+  await appendFile(events, 'D|round_info|7|round=n5\n');
+  await ready('=after/mp_crash/5/2');
+  assert.equal(watcher.events.getLatest('round_info', {playerSlot: 2}).data.round, 99);
+  assert.deepEqual(errors, []);
+});
+
+test('composed HUD widgets use native slots and menu controls enforce their bounds', async t => {
+  const root = createHudRoot(() => {}, {hudSlots: 8});
+  t.after(() => root.close());
+  const selected = [];
+  const frame = root.render(h(Fragment, null,
+    h(Grid, {columns: 2, stepX: 100, x: -200, anchor: 'top-right'},
+      h(Panel, {slot: 0, width: 94, height: 30, accentSlot: 1},
+        h(Timer, {slot: 2, seconds: 61}, null)),
+      h(Badge, {slot: 3, textSlot: 4, label: 'Ready'})),
+    h(ProgressBar, {trackSlot: 5, fillSlot: 6, width: 100, value: 25, max: 50}),
+    h(MenuPager, {previousSlot: 0, statusSlot: 1, nextSlot: 2, page: 1, pages: 2,
+      onChange: page => selected.push(page)}),
+    h(MenuSelect, {slot: 3, label: 'Mode', value: 'A', options: ['A', 'B'],
+      onChange: value => selected.push(value)}),
+  ));
+  assert.ok(frame.lines.some(line => line.startsWith('T|2|-208|8|top-right|') && line.endsWith('=1:01')));
+  assert.ok(frame.lines.some(line => line.startsWith('I|3|-100|0|top-right|')));
+  assert.equal(frame.lines.find(line => line.startsWith('I|6|')).split('|')[17], '50');
+  assert.ok(!frame.actions.has(0));
+  await frame.actions.get(2)({scene: 'test', playerSlot: 1});
+  await frame.actions.get(3)({scene: 'test', playerSlot: 1});
+  assert.deepEqual(selected, [2, 'B']);
+});
+
+test('watch checks TSX automatically and retains the visible frame after a type error', async t => {
+  const directory = await mkdtemp(fileURLToPath(new URL('./.react-hud-cache-types-', import.meta.url)));
+  const entry = join(directory, 'Scene.tsx');
+  const source = value => "import {Text} from '@uptown/cod4-react';\n" +
+    'const count: number = ' + value + ';\n' +
+    'export default function Scene() { return <Text slot={0}>{count}</Text>; }\n';
+  await writeFile(entry, source(4));
+  const errors = [];
+  const watcher = await watchHud({entry, gamePath: directory, scene: 'types', onError: error => errors.push(error.message)});
+  t.after(async () => {
+    await watcher.close();
+    await rm(directory, {force: true, recursive: true});
+  });
+  const read = async () => {
+    try { return await readFile(watcher.path, 'ascii'); }
+    catch (error) { if (error.code === 'ENOENT') return ''; throw error; }
+  };
+  await waitFor(async () => (await read()).includes('=4'), 12000);
+  await writeFile(entry, source('"bad"'));
+  await waitFor(() => errors.some(error => error.includes('TS2322')), 12000);
+  assert.ok((await read()).includes('=4'));
+  await writeFile(entry, source(5));
+  await waitFor(async () => (await read()).includes('=5'), 12000);
 });

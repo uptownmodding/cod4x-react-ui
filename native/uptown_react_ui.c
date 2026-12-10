@@ -12,6 +12,7 @@
 
 #define RH_SCENES 8
 #define RH_SHADERS 16
+#define RH_EVENT_FIELDS 8
 
 extern int __cdecl G_MaterialIndex(const char *name);
 extern qboolean Scr_CanFreeLocalizedConfigString(unsigned int index);
@@ -26,6 +27,7 @@ struct rh_scene {
     int hud_slots, menu_slots, shaders;
     struct rh_shader shader[RH_SHADERS];
     struct rh_frame frame;
+    qboolean announced;
 };
 
 struct rh_view {
@@ -34,6 +36,7 @@ struct rh_view {
     game_hudelem_t *slot[RH_HUD];
     unsigned int last_action;
     int menu_initialized;
+    qboolean announced;
 };
 
 static struct rh_scene scenes[RH_SCENES];
@@ -45,6 +48,14 @@ static int scene_count;
 static unsigned int next_poll;
 
 static struct rh_scene *create_scene(const char *name, int hud_slots, int menu_slots, const char *shaders);
+static int append_event(const struct rh_scene *scene, const char *line);
+
+static qboolean lifecycle_event(const struct rh_scene *scene, const char *event, int player, const char *value)
+{
+    char line[128];
+    Com_sprintf(line, sizeof(line), "E|%s|%d|=%s\n", event, player, rh_text(value) ? value : "");
+    return append_event(scene, line) != 0;
+}
 
 static struct rh_scene *find_scene(const char *name)
 {
@@ -215,6 +226,7 @@ static void clear_view(int player, int reset_menu)
     struct rh_view *view = &views[player];
     int i;
     if (!view->scene) return;
+    if (view->announced) lifecycle_event(view->scene, "player_detach", player, "");
     if (reset_menu && view->menu_initialized && svs.clients[player].state == CS_ACTIVE)
         menu_values(player, view->scene, &view->shown, NULL, 0);
     for (i = 0; i < view->scene->hud_slots; ++i) {
@@ -234,7 +246,12 @@ static void apply_view(int player)
     int i, complete = 1;
     if (!scene) return;
     frame = &scene->frame;
-    if (!frame->token[0] || !strcmp(frame->token, view->shown.token)) return;
+    if (!frame->token[0]) return;
+    if (!strcmp(frame->token, view->shown.token)) {
+        if (!view->announced && scene->announced)
+            view->announced = lifecycle_event(scene, "player_attach", player, "");
+        return;
+    }
     for (i = 0; i < scene->hud_slots; ++i) {
         game_hudelem_t *hud = view->slot[i];
         const struct rh_item *previous = &view->shown.hud[i], *next = &frame->hud[i];
@@ -254,7 +271,11 @@ static void apply_view(int player)
     menu_values(player, scene, &view->shown, frame, !view->menu_initialized);
     view->menu_initialized = 1;
     memcpy(view->shown.menu, frame->menu, sizeof(view->shown.menu));
-    if (complete) strcpy(view->shown.token, frame->token);
+    if (complete) {
+        strcpy(view->shown.token, frame->token);
+        if (!view->announced && scene->announced)
+            view->announced = lifecycle_event(scene, "player_attach", player, "");
+    }
 }
 
 void Uptown_ReactUI_Reset(void)
@@ -298,7 +319,12 @@ void Uptown_ReactUI_Frame(void)
     now = Sys_Milliseconds();
     if (next_poll && (int)(now - next_poll) < 0) return;
     next_poll = now + 200;
-    for (i = 0; i < scene_count; ++i) poll_scene(&scenes[i]);
+    for (i = 0; i < scene_count; ++i) {
+        struct rh_scene *scene = &scenes[i];
+        poll_scene(scene);
+        if (!scene->announced && scene->frame.token[0])
+            scene->announced = lifecycle_event(scene, "map_start", -1, Cvar_GetVariantString("mapname"));
+    }
     // Text configstrings are global. Leave headroom on every active connection.
     for (i = 0; i < sv_maxclients->integer; ++i)
         if (svs.clients[i].state == CS_ACTIVE && svs.clients[i].netchan.remoteAddress.type != NA_BOT &&
@@ -450,10 +476,98 @@ static void emit(void)
     Scr_AddBool(append_event(scene, line) != 0);
 }
 
+static int event_value(unsigned int param, char *value, size_t capacity)
+{
+    static const char digits[] = "0123456789abcdef";
+    unsigned int i;
+    int written;
+    const unsigned char *string;
+    vec3_t vector;
+    float number;
+    switch (Scr_GetType(param)) {
+    case VAR_UNDEFINED:
+        strcpy(value, "z");
+        return 1;
+    case VAR_STRING:
+        string = (const unsigned char *)Scr_GetString(param);
+        if (strlen((const char *)string) >= RH_TEXT) return 0;
+        value[0] = 's';
+        for (i = 0; string[i]; ++i) {
+            value[1 + i * 2] = digits[string[i] >> 4];
+            value[2 + i * 2] = digits[string[i] & 15];
+        }
+        value[1 + i * 2] = '\0';
+        return 1;
+    case VAR_INTEGER:
+        written = snprintf(value, capacity, "n%d", Scr_GetInt(param));
+        break;
+    case VAR_FLOAT:
+        number = Scr_GetFloat(param);
+        if (!isfinite(number)) return 0;
+        written = snprintf(value, capacity, "n%.9g", number);
+        break;
+    case VAR_VECTOR:
+        Scr_GetVector(param, vector);
+        if (!isfinite(vector[0]) || !isfinite(vector[1]) || !isfinite(vector[2])) return 0;
+        written = snprintf(value, capacity, "v%.9g,%.9g,%.9g", vector[0], vector[1], vector[2]);
+        break;
+    default:
+        return 0;
+    }
+    return written > 0 && (size_t)written < capacity;
+}
+
+static void emit_data(void)
+{
+    const unsigned int count = Scr_GetNumParam();
+    const char *name, *keys[RH_EVENT_FIELDS];
+    struct rh_scene *scene;
+    unsigned int index, previous;
+    char line[2048], value[RH_TEXT * 2];
+    int player, used, size;
+    if (count < 5 || count > 3 + RH_EVENT_FIELDS * 2 || count % 2 == 0) {
+        Scr_Error("uptownReactEmitData(scene, event, playerSlot, key, value[, key, value ...])");
+        return;
+    }
+    scene = find_scene(Scr_GetString(0));
+    name = Scr_GetString(1);
+    player = Scr_GetInt(2);
+    if (!scene || !rh_name(name) || player < -1 || player >= MAX_CLIENTS) {
+        Scr_AddBool(qfalse);
+        return;
+    }
+    used = snprintf(line, sizeof(line), "D|%s|%d", name, player);
+    for (index = 0; index < (count - 3) / 2; ++index) {
+        const unsigned int param = 3 + index * 2;
+        const char *key = Scr_GetString(param);
+        if (!rh_name(key) || !event_value(param + 1, value, sizeof(value))) {
+            Scr_AddBool(qfalse);
+            return;
+        }
+        for (previous = 0; previous < index; ++previous) {
+            if (!strcmp(key, keys[previous])) {
+                Scr_AddBool(qfalse);
+                return;
+            }
+        }
+        keys[index] = key;
+        size = snprintf(line + used, sizeof(line) - used, "|%s=%s", key, value);
+        if (size < 0 || size >= (int)sizeof(line) - used - 1) {
+            Scr_AddBool(qfalse);
+            return;
+        }
+        used += size;
+    }
+    line[used++] = '\n';
+    line[used] = '\0';
+    Scr_AddBool(append_event(scene, line) != 0);
+}
+
 void Uptown_ReactUI_Register(void)
 {
     Scr_AddFunction("uptownreactscene", define_scene, qfalse);
     Scr_AddFunction("uptownreactemit", emit, qfalse);
+    Scr_AddFunction("uptownreactemitdata", emit_data, qfalse);
     Scr_AddMethod("uptownreactattach", attach, qfalse);
     Scr_AddMethod("uptownreactdetach", detach, qfalse);
     Scr_AddMethod("uptownreactrevision", revision, qfalse);

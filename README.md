@@ -20,7 +20,7 @@ export default function Scene() {
 From a new Node.js project, install the package and apply the overlay to a compatible CoD4x source checkout.
 
 ```sh
-npm install react@~19.2 github:uptownmodding/cod4x-react-ui#v0.3.0
+npm install react@~19.2 github:uptownmodding/cod4x-react-ui#v0.4.0
 npx cod4-react install-server /path/to/cod4x-server-source
 ```
 
@@ -31,7 +31,7 @@ npx cod4-react init --game-path /path/to/server-data/mods/ui_demo
 npx cod4-react watch
 ```
 
-Join with an active player and edit `Scene.jsx`. Run `npx cod4-react doctor` in a second terminal to check whether the native server accepted the latest frame. The starter uses the game's built-in HUD assets. The [full setup guide](docs/getting-started.md) covers the supported CoD4x revision, toolchain, and server paths.
+Join with an active player and edit `Scene.tsx`. The watcher checks types and hot-reloads the screen. Run `npx cod4-react doctor` in a second terminal to check whether the server accepted the latest frame. The starter uses built-in HUD assets. The [full setup guide](docs/getting-started.md) covers the supported CoD4x revision, toolchain, and server paths.
 
 ## Learn by building
 
@@ -40,6 +40,9 @@ Join with an active player and edit `Scene.jsx`. Run `npx cod4-react doctor` in 
 | [First HUD](docs/getting-started.md) | Install, build, attach, and verify a live screen. |
 | [Round Desk walkthrough](docs/round-desk.md) | Build an animated HUD and popup that share state, then drive them from a game event. |
 | [Menus, images, and GIFs](docs/menus-and-assets.md) | Generate a native popup, build image assets, and stage the fastfile inputs. |
+| [Game events](docs/game-events.md) | Read lifecycle events in React and generate hooks for typed round or player updates. |
+| [Component cookbook](docs/components.md) | Compose panels, progress bars, timers, toasts, tabs, and paged menus. |
+| [TypeScript and checked JavaScript](docs/typescript.md) | Infer scene state, menu row IDs, and game payloads, and get editor checks in either language. |
 | [React and GSC reference](docs/api.md) | Look up props, motion, slots, store APIs, and native functions. |
 | [Commands and troubleshooting](docs/operations.md) | Find the correct runtime path, diagnose a blank HUD, and verify a build. |
 

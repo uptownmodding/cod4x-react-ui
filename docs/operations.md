@@ -7,10 +7,10 @@ Run the React watcher on the same host as the dedicated server, with access to t
 | Command after `npx cod4-react` | Purpose and useful options |
 | --- | --- |
 | `install-server <source>` | Apply the native overlay to a compatible CoD4x source checkout. Build that checkout afterwards. |
-| `init --game-path <directory>` | Create the project config and starter scene. `--scene` defaults to `welcome`. |
+| `init --game-path <directory>` | Create the project config and TSX starter. `--scene` defaults to `welcome`. Use `--javascript` for a checked JSX starter. |
 | `watch` | Start the React watcher. `--config` selects the config, and `--out` selects the local asset build output. |
 | `doctor` | Show the entry, runtime directory, launch flags, and receipt for the latest published frame. Accepts `--config`. |
-| `build-menu` | Generate a native popup, GSC integration, and fastfile CSV. Discovers JSX art and JSON image rows. Accepts `--config`, `--out`, and `--sdk`. |
+| `build-menu` | Generate a native popup, GSC integration, and fastfile CSV. Accepts `--config`, `--out`, `--sdk`, and the [optional mod installation flags](menus-and-assets.md#install-the-generated-gsc-automatically). |
 | `build-assets` | Generate assets and a material CSV from JSX images. Accepts `--config`, `--out`, and `--sdk`. |
 | `asset <file-or-folder> --name <material>` | Import an independent image or flipbook. Accepts `--fps`, `--out`, and `--sdk`. |
 
@@ -47,6 +47,7 @@ npx cod4-react watch ./StaffHud.jsx --scene staff --game-path "/srv/cod4/data/mo
 - `hudSlots` and `menuSlots` cap the React scene. Keep them within the bounds of any manually defined native scene.
 - `shaders` lists existing HUD materials referenced by name. JSX HUD images add their generated names to the flags printed by the build and by `doctor`.
 - `menu` describes the generated popup and the row names passed to React. Its image rows can use a local `src` or an existing `shader`.
+- `gsc` can define `modSource`, `manifest`, `mapHook`, `openHook`, and an `events` array for the mod installer. Hooks use a relative `path.gsc#Function`.
 
 Restart the watcher after changing project settings. During normal editing it watches files and directories under the project, including newly added files. Import a component from the scene to use it. The watcher skips dependency, cache, runtime-output, and generated folders so its own writes do not trigger rebuild loops.
 
@@ -57,7 +58,7 @@ Restart the watcher after changing project settings. During normal editing it wa
 | The installer reports a patch conflict | Compare the source revision with the one in [setup](getting-started.md#1-install-the-package-and-patch-cod4x). If you use your own fork, locate the reported conflict in a separate checkout before merging the hooks. |
 | GSC reports an unknown `uptownReact…` function | Verify that the running binary came from the patched CoD4x checkout. Then start a new map on that binary. |
 | `doctor` says the mod directory is missing | Compare `gamePath` with the server's effective `fs_homepath/fs_game`. The correct path is the runtime mod folder the native server opens. |
-| `doctor` says no frame was published | Check the watcher output for syntax errors, slot errors, or missing image metadata. Fix the first error and save. |
+| `doctor` says no frame was published | Check the watcher output for syntax or type errors, slot errors, or missing image metadata. Fix the first error and save. |
 | The watcher publishes, but the server has not confirmed the frame | Check the launch scene, shader flags, and map state. The native server must be able to read the same runtime directory as the watcher. |
 | The server accepted a frame, but the HUD is blank | Confirm that the player is active, attached to the scene, and viewing gameplay. HUD elements are hidden by menus. In a manual integration, inspect `uptownReactRevision()` for that player. |
 | The menu does not open | Check that the fastfile contains the generated shell, the map called its `init()`, and a player event calls its `open()`. |

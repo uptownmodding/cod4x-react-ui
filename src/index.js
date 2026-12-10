@@ -3,3 +3,8 @@ export {createHudRoot} from './renderer.js';
 export {createFileTransport} from './file-transport.js';
 export {watchHud} from './watch.js';
 export {limits} from './protocol.js';
+export {createGameEvents, GameEventsProvider, useGameEvent, useLatestGameEvent, useGameValue, useGameData} from './game-events.js';
+export {Row, Column, Grid, Panel, Divider, Badge, Stat, ProgressBar, Timer, Countdown, HudList, Toast} from './hud-widgets.js';
+export {MenuText, MenuButton, MenuToggle, MenuSelect, MenuStepper, MenuTabs, MenuPager, MenuList} from './menu-controls.js';
+export {defineEvents} from './event-schema.js';
+export {defineScene} from './scene.js';

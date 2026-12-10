@@ -44,6 +44,12 @@ reactHudProbe()
         uptown_record_round( 0, "react-hud-event-failed" );
         return;
     }
+    if ( !uptownReactEmitData( "probe", "round_info", player getEntityNumber(), "round", 4,
+                              "origin", ( 1, 2.5, 3 ), "mode", "free run" ) )
+    {
+        uptown_record_round( 0, "react-hud-data-failed" );
+        return;
+    }
     uptown_record_round( 1, "react-hud-first" );
     for ( i = 0; i < 100 && player uptownReactRevision() == oldRevision; i++ )
         wait .1;
@@ -121,8 +127,14 @@ class Probe:
             accepted = (self.home / "uptown-react-hud/probe.accepted").read_text(encoding="ascii").strip()
             message = (self.home / "uptown-react-hud/probe.events").read_text(encoding="ascii")
             assert re.fullmatch(r"[0-9a-f]{16}", accepted)
-            assert re.fullmatch(accepted + r"\|0\|[0-9]{1,2}\nE\|round\|-1\|=4\n", message)
+            assert re.fullmatch(
+                r"E\|map_start\|-1\|=mp_dr_quick\nE\|player_attach\|(\d{1,2})\|=\n"
+                + accepted + r"\|0\|\1\nE\|round\|-1\|=4\n"
+                + r"D\|round_info\|\1\|round=n4\|origin=v1,2.5,3\|mode=s667265652072756e\n", message)
             self.publish("Second")
+        if phase == "react-hud-ok":
+            message = (self.home / "uptown-react-hud/probe.events").read_text(encoding="ascii")
+            assert re.search(r"\nE\|player_detach\|\d{1,2}\|=\n$", message)
         return phase == "react-hud-ok"
 
 

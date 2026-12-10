@@ -2,7 +2,7 @@
 
 ## Scene exports
 
-`Scene.jsx` exports the screen. The watcher calls the component with `{store, menu}`. `store` contains the scene's shared state, and `menu` maps the configured row IDs to native menu slots.
+The scene module exports the screen. The watcher calls the component with `{store, menu}`. `store` contains the scene's shared state, and `menu` maps the configured row IDs to native menu slots.
 
 ```jsx
 export const initialState = {round: 1};
@@ -65,6 +65,8 @@ Keep the element in the same slot while adjusting its position or opacity. Chang
 
 A click callback receives `{scene, playerSlot}`. A gameplay event receives `{scene, name, value, playerSlot}`. `value` is a string. A player slot of `-1` marks a scene-wide event. A scoped event still reaches the shared scene, so handle its scope explicitly if you track per-player information.
 
+The [game event guide](game-events.md) covers React subscriptions, typed payloads, and the events sent automatically by CoD4x. The [component cookbook](components.md) covers layout, composite HUD widgets, and controlled menu components.
+
 ## Native script API
 
 Use the automatic startup flag for a single scene shared by active players. GSC can take over attachment when you need to show a scene to selected players, such as a staff group or a game mode.
@@ -76,9 +78,10 @@ Use the automatic startup flag for a single scene shared by active players. GSC 
 | `player uptownReactDetach()` | Clear the player's scene. Automatic attachment then stays disabled for that player until disconnect or map change. |
 | `player uptownReactAction(response)` | Forward an `rh_<slot>` response from a validated menu. Returns success when the action was queued. |
 | `uptownReactEmit(scene, name, value, playerSlot?)` | Emit a gameplay event to the watcher. Returns success when the event was written. |
+| `uptownReactEmitData(scene, name, playerSlot, key, value, ...)` | Emit a gameplay event with up to eight typed fields. Returns success when the event was written. |
 | `player uptownReactRevision()` | Get the frame currently applied to that player, or an empty string. Useful for testing attachment. |
 | `player uptownReactElementId(slot)` | Inspect the native HUD handle for a slot, or `-1` when unallocated. Useful for debugging reuse. |
 
 Scene and event names use 1–16 lowercase letters, digits, or underscores, starting with a letter. A live scene shares its layout with all attached players. Each player has one active scene. The library supports eight scene definitions per map, up to eight HUD slots and sixteen menu slots per scene, and up to fifteen custom HUD materials per scene plus built-in white. The default React budgets are four HUD slots and eight menu slots.
 
-Text, menu values, and gameplay event values are limited to 96 printable ASCII characters. Quotes, backslashes, pipes, and semicolons are reserved by the transport. Keep the event name and value small. Use gameplay events to publish relevant changes and keep your game mode authoritative for gameplay decisions.
+Text, menu values, and simple event values are limited to 96 printable ASCII characters. Quotes, backslashes, pipes, and semicolons are reserved on those paths. A typed string field can carry punctuation and up to 96 bytes. Use gameplay events to publish relevant changes and keep your game mode authoritative for gameplay decisions.
